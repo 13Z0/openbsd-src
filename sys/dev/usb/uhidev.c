@@ -1,4 +1,4 @@
-/*	$OpenBSD: uhidev.c,v 1.117 2026/12/11 20:58:10 armani Exp $	*/
+/*	$OpenBSD: uhidev.c,v 1.118 2026/12/12 14:52:30 armani Exp $	*/
 /*	$NetBSD: uhidev.c,v 1.14 2003/03/11 16:44:00 augustss Exp $	*/
 
 /*
@@ -876,6 +876,8 @@ uhidev_get_report(struct uhidev_softc *sc, int type, int id, void *data,
 	if (id > 0) {
 		memcpy(data, buf + 1, len - 1);
 		free(buf, M_TEMP, len);
+		if (actlen > 0)
+			actlen--;
 	}
 
 	return (actlen);
