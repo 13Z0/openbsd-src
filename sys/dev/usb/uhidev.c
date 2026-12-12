@@ -1,4 +1,4 @@
-/*	$OpenBSD: uhidev.c,v 1.118 2026/12/12 14:52:30 armani Exp $	*/
+/*	$OpenBSD: uhidev.c,v 1.119 2026/12/12 14:57:46 armani Exp $	*/
 /*	$NetBSD: uhidev.c,v 1.14 2003/03/11 16:44:00 augustss Exp $	*/
 
 /*
@@ -84,6 +84,7 @@ struct uhidev_async_info {
 };
 
 void uhidev_intr(struct usbd_xfer *, void *, usbd_status);
+int uhidev_do_open(struct uhidev *, int);
 
 int uhidev_maxrepid(void *buf, int len);
 int uhidevprint(void *aux, const char *pnp);
@@ -168,6 +169,7 @@ uhidev_attach(struct device *parent, struct device *self, void *aux)
 	sc->sc_udev = uaa->device;
 	sc->sc_iface = uaa->iface;
 	sc->sc_ifaceno = uaa->ifaceno;
+	rw_init(&sc->sc_lock, "uhidev");
 	id = usbd_get_interface_descriptor(sc->sc_iface);
 
 	sc->sc_iep_addr = sc->sc_oep_addr = -1;
@@ -563,6 +565,18 @@ uhidev_get_report_desc(struct uhidev_softc *sc, void **desc, int *size)
 int
 uhidev_open(struct uhidev *scd)
 {
+	return (uhidev_do_open(scd, 0));
+}
+
+int
+uhidev_open_try(struct uhidev *scd)
+{
+	return (uhidev_do_open(scd, RW_NOSLEEP));
+}
+
+int
+uhidev_do_open(struct uhidev *scd, int flags)
+{
 	struct uhidev_softc *sc = scd->sc_parent;
 	usbd_status err;
 	int error;
@@ -570,11 +584,14 @@ uhidev_open(struct uhidev *scd)
 	DPRINTF(("uhidev_open: open pipe, state=%d refcnt=%d\n",
 		 scd->sc_state, sc->sc_refcnt));
 
-	if (scd->sc_state & UHIDEV_OPEN)
+	if (rw_enter(&sc->sc_lock, RW_WRITE | flags))
 		return (EBUSY);
-	scd->sc_state |= UHIDEV_OPEN;
-	if (sc->sc_refcnt++)
-		return (0);
+	if (scd->sc_state & UHIDEV_OPEN) {
+		error = EBUSY;
+		goto out;
+	}
+	if (sc->sc_refcnt > 0)
+		goto opened;
 
 	/* Set up input interrupt pipe. */
 	if (sc->sc_isize != 0) {
@@ -655,6 +672,10 @@ uhidev_open(struct uhidev *scd)
 #endif /* !SMALL_KERNEL */
 	}
 
+opened:
+	sc->sc_refcnt++;
+	scd->sc_state |= UHIDEV_OPEN;
+	rw_exit_write(&sc->sc_lock);
 	return (0);
 
 out3:
@@ -668,8 +689,6 @@ out1:
 	DPRINTF(("uhidev_open: failed in someway"));
 	free(sc->sc_ibuf, M_USBDEV, sc->sc_isize);
 	sc->sc_ibuf = NULL;
-	scd->sc_state &= ~UHIDEV_OPEN;
-	sc->sc_refcnt = 0;
 	sc->sc_ipipe = NULL;
 	sc->sc_opipe = NULL;
 	if (sc->sc_oxfer != NULL) {
@@ -684,6 +703,8 @@ out1:
 		usbd_free_xfer(sc->sc_ixfer);
 		sc->sc_ixfer = NULL;
 	}
+out:
+	rw_exit_write(&sc->sc_lock);
 	return (error);
 }
 
@@ -692,11 +713,12 @@ uhidev_close(struct uhidev *scd)
 {
 	struct uhidev_softc *sc = scd->sc_parent;
 
+	rw_enter_write(&sc->sc_lock);
 	if (!(scd->sc_state & UHIDEV_OPEN))
-		return;
+		goto out;
 	scd->sc_state &= ~UHIDEV_OPEN;
-	if (--sc->sc_refcnt)
-		return;
+	if (sc->sc_refcnt > 1)
+		goto done;
 	DPRINTF(("uhidev_close: close pipe\n"));
 
 	/* Disable interrupts. */
@@ -729,6 +751,10 @@ uhidev_close(struct uhidev *scd)
 		free(sc->sc_ibuf, M_USBDEV, sc->sc_isize);
 		sc->sc_ibuf = NULL;
 	}
+done:
+	sc->sc_refcnt--;
+out:
+	rw_exit_write(&sc->sc_lock);
 }
 
 int

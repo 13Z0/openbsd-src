@@ -1,4 +1,4 @@
-/*	$OpenBSD: uhid.c,v 1.94 2026/12/11 21:02:15 armani Exp $ */
+/*	$OpenBSD: uhid.c,v 1.95 2026/12/12 14:57:46 armani Exp $ */
 /*	$NetBSD: uhid.c,v 1.57 2003/03/11 16:44:00 augustss Exp $	*/
 
 /*
@@ -190,6 +190,10 @@ uhid_intr(struct uhidev *addr, void *data, u_int len)
 	}
 #endif
 
+	/* Queue not allocated yet. */
+	if (sc->sc_q.c_cs == NULL)
+		return;
+
 	if (len != sc->sc_hdev.sc_isize ||
 	    len > sc->sc_q.c_cn - sc->sc_q.c_cc) {
 		DPRINTF(("uhid_intr: dropping report of %u bytes\n", len));
@@ -215,7 +219,8 @@ int
 uhid_do_open(dev_t dev, int flag, int mode, struct proc *p)
 {
 	struct uhid_softc *sc;
-	int error;
+	struct clist q;
+	int s, error;
 
 	if ((sc = uhid_lookup(dev)) == NULL)
 		return (ENXIO);
@@ -225,16 +230,15 @@ uhid_do_open(dev_t dev, int flag, int mode, struct proc *p)
 	if (usbd_is_dying(sc->sc_hdev.sc_udev))
 		return (ENXIO);
 
-	if (sc->sc_hdev.sc_state & UHIDEV_OPEN)
-		return (EBUSY);
-
-	clalloc(&sc->sc_q, sc->sc_hdev.sc_isize * UHID_QSIZE, 0);
-
-	error = uhidev_open(&sc->sc_hdev);
-	if (error) {
-		clfree(&sc->sc_q);
+	/* Never wait for the lock, spec_close() would drop a close. */
+	error = uhidev_open_try(&sc->sc_hdev);
+	if (error)
 		return (error);
-	}
+
+	clalloc(&q, sc->sc_hdev.sc_isize * UHID_QSIZE, 0);
+	s = splusb();
+	sc->sc_q = q;
+	splx(s);
 
 	sc->sc_obuf = malloc(sc->sc_hdev.sc_osize, M_USBDEV, M_WAITOK);
 
@@ -251,9 +255,9 @@ uhidclose(dev_t dev, int flag, int mode, struct proc *p)
 
 	DPRINTF(("uhidclose: sc=%p\n", sc));
 
+	uhidev_close(&sc->sc_hdev);
 	clfree(&sc->sc_q);
 	free(sc->sc_obuf, M_USBDEV, sc->sc_hdev.sc_osize);
-	uhidev_close(&sc->sc_hdev);
 
 	return (0);
 }
