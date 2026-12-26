@@ -1,6 +1,6 @@
 #!/bin/ksh
 #
-# $OpenBSD: syspatch.sh,v 1.177 2026/12/25 22:47:25 bluhm Exp $
+# $OpenBSD: syspatch.sh,v 1.178 2026/12/26 13:58:58 robert Exp $
 #
 # Copyright (c) 2016, 2017 Antoine Jacoutot <ajacoutot@openbsd.org>
 #
@@ -184,6 +184,7 @@ install_file()
 		[[ -d ${_dst%/*}/ ]] || install -d ${_dst%/*}
 		install -Fp -m ${_fmode} -o ${_fown} -g ${_fgrp} ${_src} \
 			${_dst}
+		_RUN_MTREE=true
 	fi
 }
 
@@ -287,7 +288,7 @@ trap_handler()
 	rm -rf "${_TMP}"
 
 	# in case a patch added a new directory (install -d)
-	if [[ -n ${_PATCHES} ]]; then
+	if ${_RUN_MTREE}; then
 		mtree -qdef /etc/mtree/4.4BSD.dist -p / -U >/dev/null
 		[[ -f /var/sysmerge/xetc.tgz ]] &&
 			mtree -qdef /etc/mtree/BSD.x11.dist -p / -U >/dev/null
@@ -347,6 +348,7 @@ _MIRROR=$(while read _line; do _line=${_line%%#*}; [[ -n ${_line} ]] &&
 _MIRROR="${_MIRROR}/syspatch/${_KERNV[0]}/$(machine)"
 
 _PATCH_APPLIED=false
+_RUN_MTREE=false
 _PDIR="/var/syspatch"
 _TMP=$(mktemp -d -p ${TMPDIR:-/tmp} syspatch.XXXXXXXXXX)
 _KARL=false
