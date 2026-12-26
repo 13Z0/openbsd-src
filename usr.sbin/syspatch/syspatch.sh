@@ -1,6 +1,6 @@
 #!/bin/ksh
 #
-# $OpenBSD: syspatch.sh,v 1.178 2026/12/26 13:58:58 robert Exp $
+# $OpenBSD: syspatch.sh,v 1.179 2026/12/26 14:29:59 bluhm Exp $
 #
 # Copyright (c) 2016, 2017 Antoine Jacoutot <ajacoutot@openbsd.org>
 #
@@ -180,11 +180,11 @@ install_file()
 		ln -sf $(readlink ${_src}) ${_dst}
 	else
 		eval $(stat -f "_fmode=%OMp%OLp _fown=%Su _fgrp=%Sg" ${_src})
+		_RUN_MTREE=true
 		# do not use install -D, it changes existing directories
 		[[ -d ${_dst%/*}/ ]] || install -d ${_dst%/*}
 		install -Fp -m ${_fmode} -o ${_fown} -g ${_fgrp} ${_src} \
 			${_dst}
-		_RUN_MTREE=true
 	fi
 }
 
